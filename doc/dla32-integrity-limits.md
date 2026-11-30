@@ -1,9 +1,10 @@
 # DLA-32 Plus: data integrity and measurement limits
 
-Qualification snapshot: 19 November 2026. This note documents observed limits;
+Qualification snapshot: 30 November 2026. This note documents observed limits;
 it does not introduce a transport workaround, firmware change or new rate limit.
-Historical results below are taken from retained October reports, not new
-captures or a re-analysis of their original data in this documentation update.
+October results below come from retained reports; later November observations
+are identified separately. This update did not repeat captures or re-analyze
+their originals.
 
 ## What is, and is not, established
 
@@ -58,6 +59,23 @@ negative evidence or qualify arbitrary-duration Stream on every configuration.
 The official-application result shows that this class of symptom is not exclusive
 to PulseView/libsigrok. It does not isolate device firmware, FPGA, USB transport,
 WCH or application behavior, or prove that every observed failure has one cause.
+
+### Later official 1.0.4 observations
+
+The [20 November comparison](https://github.com/victorstoica114/Fnirsi/issues/2#issuecomment-7045400085)
+used official DLA Logic 1.0.4.0, Windows 11 in nested KVM inside Linux/VMware,
+USB at 5 Gb/s, 32 channels, 20 s and requested threshold 1.6 V. Both 50 MS/s
+captures, with and without a trigger, contained missing and repeated numbered
+UART messages and D0 timing discontinuities. The triggered 25 MS/s reference
+passed within those witnesses. Firmware was unchanged during the comparison;
+its exact version was not independently read.
+
+Separately, [ljalves reported and supplied 1.0.4.0 sessions on 21 November](https://github.com/victorstoica114/Fnirsi/issues/2)
+from another unit on Windows without virtualization, with unchanged firmware
+and wiring. Independent readers confirmed unexpected channel assignments in
+triggered 2 s Stream files at both 50 and 25 MS/s. Channel assignment and counter
+continuity remain separate: consecutive stable counter values in those short
+files do not qualify arbitrary signals or explain the longer-run failures.
 
 ## Other recorded native-application limits
 
