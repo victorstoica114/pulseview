@@ -15,6 +15,23 @@ Status
 PulseView is in a usable state and has had official tarball releases.
 
 
+DLA-32 Plus: Stream limits
+--------------------------
+
+This fork supports the FNIRSI DLA-32 Plus. A Stream capture can have the
+expected sample count and end normally while still containing repeated or
+missing data, so neither proves continuity. With 32 channels enabled, 50 MS/s
+is 200 MB/s of uncompressed data. In the official FNIRSI application, a 20 s
+Stream capture at 50 MS/s showed counter gaps and repeated intervals; later
+PulseView/libsigrok tests also recorded discontinuities. A 20 s capture at
+25 MS/s passed only in its tested scope, and short, windowed or Buffer
+successes do not qualify long Stream captures. When continuity matters, use a
+known sequence or another independent temporal witness. Tested configurations,
+scope and open questions:
+
+ doc/dla32-integrity-limits.md
+
+
 Copyright and license
 ---------------------
 
