@@ -367,6 +367,7 @@ int main(int argc, char *argv[])
 #ifndef ENABLE_STACKTRACE
 		} catch (exception& e) {
 			qDebug() << "Exception:" << e.what();
+			ret = 1;
 		}
 #endif
 
