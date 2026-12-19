@@ -1364,7 +1364,7 @@ void DecodeTrace::update_rows()
 		DecodeTraceRow* r = nullptr;
 		if (r_it == rows_.end()) {
 			// Row doesn't exist yet, create and append it
-			DecodeTraceRow nr;
+			DecodeTraceRow nr{};
 			nr.decode_row = decode_row;
 			nr.decode_row->set_base_color(base_->color());
 			nr.height = default_row_height_;
