@@ -1415,6 +1415,18 @@ void DecodeTrace::update_rows()
 				break;
 			}
 	} while (any_exists);
+
+	// Erasing deque elements can move surviving rows. Refresh widget pointers
+	// and numeric row mappings only after all removals have finished.
+	row_id = 0;
+	for (DecodeTraceRow& r : rows_) {
+		if (row_show_hide_mapper_.mapping(row_id) != r.row_visibility_checkbox)
+			row_show_hide_mapper_.setMapping(r.row_visibility_checkbox, row_id);
+		row_id++;
+		for (QWidget* widget : r.container->findChildren<QWidget*>())
+			if (widget->property("decode_trace_row_ptr").isValid())
+				widget->setProperty("decode_trace_row_ptr", QVariant::fromValue((void*)&r));
+	}
 }
 
 void DecodeTrace::set_row_expanded(DecodeTraceRow* r)

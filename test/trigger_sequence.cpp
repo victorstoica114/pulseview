@@ -17,6 +17,7 @@
 #include <QElapsedTimer>
 #include <QDir>
 #include <QVBoxLayout>
+#include <QCheckBox>
 #include <QFormLayout>
 #include <QFile>
 #include <QFileInfo>
@@ -40,6 +41,7 @@
 #include <QTimer>
 #include <QWidgetAction>
 #include <thread>
+#include <map>
 #include <libsigrokcxx/libsigrokcxx.hpp>
 #include <pv/dialogs/triggereditor.hpp>
 #include <pv/application.hpp>
@@ -71,6 +73,8 @@
 #include <pv/data/decodesignal.hpp>
 #include <pv/data/decode/decoder.hpp>
 #include <pv/data/decode/annotation.hpp>
+#include <pv/views/trace/decodetrace.hpp>
+#include <pv/data/decode/row.hpp>
 #endif
 
 namespace {
@@ -2069,3 +2073,158 @@ BOOST_AUTO_TEST_CASE(companion_setup_stays_next_to_capture_and_loads_automatical
 }
 
 BOOST_AUTO_TEST_SUITE_END()
+
+#ifdef ENABLE_DECODE
+// Decoder editing must preserve the targets of existing row controls.
+namespace {
+using ModelRow = pv::data::decode::Row;
+struct RowControls {
+    QPointer<QPushButton> hide;
+    QPointer<QPushButton> show;
+    QPointer<QCheckBox> visible;
+};
+
+struct RowWidgetFixture {
+    Fixture context;
+    pv::DeviceManager manager{context.context, "", false};
+    pv::Session session{manager, "row widget lifetime"};
+    std::shared_ptr<pv::views::trace::View> view;
+    std::shared_ptr<pv::data::DecodeSignal> decode;
+
+    void settle() {
+        QElapsedTimer timer; timer.start();
+        while (timer.elapsed() < 80) {
+            QApplication::processEvents();
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        }
+    }
+    RowWidgetFixture() {
+        view = std::make_shared<pv::views::trace::View>(session, true);
+        session.register_view(view);
+        view->resize(1100, 500);
+        view->show();
+        settle();
+        decode = session.add_decode_signal();
+        settle();
+        // A genuine supported three-level decoder chain, without a capture.
+        for (const char* id : {"i2c", "i2cfilter", "eeprom24xx"}) {
+            if (!srd_decoder_get_by_id(id))
+                BOOST_REQUIRE_EQUAL(srd_decoder_load(id), SRD_OK);
+            const auto* decoder = srd_decoder_get_by_id(id);
+            BOOST_REQUIRE(decoder);
+            decode->stack_decoder(decoder);
+            settle();
+        }
+        BOOST_REQUIRE_EQUAL(decode->decoder_stack().size(), 3);
+        BOOST_REQUIRE_EQUAL(decode->get_rows().size(), 8);
+    }
+    ~RowWidgetFixture() {
+        session.deregister_view(view);
+        view.reset();
+        decode.reset();
+        QApplication::processEvents();
+    }
+
+    // Discover the actual controls before removal, while every row is live.
+    // Properties are used only for discovery; post-removal checks click widgets
+    // and inspect model visibility, without dereferencing their stored pointers.
+    std::map<ModelRow*, RowControls> controls() {
+        std::map<ModelRow*, RowControls> result;
+        const auto rows = decode->get_rows();
+        for (QWidget* widget : QApplication::allWidgets()) {
+            auto* button = qobject_cast<QPushButton*>(widget);
+            if (!button || !button->property("decode_trace_row_ptr").isValid())
+                continue;
+            auto* row = static_cast<pv::views::trace::DecodeTraceRow*>(
+                button->property("decode_trace_row_ptr").value<void*>());
+            BOOST_REQUIRE(row);
+            if (std::find(rows.begin(), rows.end(), row->decode_row) == rows.end())
+                continue;
+            auto& controls = result[row->decode_row];
+            if (button->text() == "Hide All") controls.hide = button;
+            if (button->text() == "Show All") controls.show = button;
+            controls.visible = row->row_visibility_checkbox;
+        }
+        BOOST_REQUIRE_EQUAL(result.size(), rows.size());
+        for (const auto& pair : result)
+            BOOST_REQUIRE(pair.second.hide && pair.second.show && pair.second.visible);
+        return result;
+    }
+};
+
+void check_classes(ModelRow* row, bool expected) {
+    const auto classes = row->ann_classes();
+    for (const auto* c : classes)
+        BOOST_CHECK_EQUAL(c->visible(), expected);
+}
+
+void class_controls_after_removal(int removed_decoder) {
+    RowWidgetFixture f;
+    const auto controls = f.controls();
+    for (auto* row : f.decode->get_rows()) {
+        controls.at(row).hide->click();
+        check_classes(row, false);
+        controls.at(row).show->click();
+        check_classes(row, true);
+    }
+    BOOST_TEST_MESSAGE("All eight actual row controls work before removal");
+    f.decode->remove_decoder(removed_decoder);
+    f.settle();
+    const auto survivors = f.decode->get_rows();
+    BOOST_REQUIRE(!survivors.empty());
+    for (auto* row : survivors) {
+        BOOST_REQUIRE(controls.at(row).hide && controls.at(row).show);
+        controls.at(row).hide->click();
+        check_classes(row, false);
+        controls.at(row).show->click();
+        check_classes(row, true);
+    }
+}
+}
+
+BOOST_AUTO_TEST_SUITE(RowWidgetLifetime)
+BOOST_AUTO_TEST_CASE(middle_removal_preserves_class_controls) {
+    class_controls_after_removal(1);
+}
+BOOST_AUTO_TEST_CASE(last_removal_preserves_class_controls) {
+    class_controls_after_removal(2);
+}
+BOOST_AUTO_TEST_CASE(middle_removal_preserves_row_visibility_target) {
+    RowWidgetFixture f;
+    const auto controls = f.controls();
+    f.decode->remove_decoder(1);
+    f.settle();
+    const auto survivors = f.decode->get_rows();
+    BOOST_REQUIRE_EQUAL(survivors.size(), 7);
+    // The last survivor used to have numeric index7; after removal it is6.
+    auto* row = survivors.back();
+    auto checkbox = controls.at(row).visible;
+    BOOST_REQUIRE(checkbox && checkbox->isEnabled());
+    BOOST_REQUIRE(row->visible() && checkbox->isChecked());
+    checkbox->click();
+    BOOST_CHECK(!row->visible());
+    BOOST_CHECK(!checkbox->isChecked());
+}
+BOOST_AUTO_TEST_CASE(removal_then_addition_preserves_existing_row_target) {
+    RowWidgetFixture f;
+    f.decode->remove_decoder(2);
+    f.settle();
+    f.decode->stack_decoder(srd_decoder_get_by_id("i2cfilter"));
+    f.settle();
+    BOOST_REQUIRE_EQUAL(f.decode->get_rows().size(), 5);
+    const auto controls = f.controls();
+    auto* survivor = f.decode->decoder_stack().back()->get_rows().front();
+    auto checkbox = controls.at(survivor).visible;
+    f.decode->remove_decoder(1);
+    f.settle();
+    f.decode->stack_decoder(srd_decoder_get_by_id("eeprom24xx"));
+    f.settle();
+    BOOST_REQUIRE_EQUAL(f.decode->get_rows().size(), 8);
+    BOOST_REQUIRE(checkbox && checkbox->isChecked());
+    checkbox->click();
+    for (auto* row : f.decode->get_rows())
+        BOOST_CHECK_EQUAL(row->visible(), row != survivor);
+}
+BOOST_AUTO_TEST_SUITE_END()
+
+#endif
